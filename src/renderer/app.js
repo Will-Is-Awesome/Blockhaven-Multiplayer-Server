@@ -51,6 +51,22 @@ function confirmBox({ title, body = '', lines = null, yes = 'OK', danger = false
     dlg.showModal();
   });
 }
+/** Ask for one short piece of text; resolves to it, or null when cancelled. */
+function askBox({ title, label, value = '', yes = 'OK' }) {
+  return new Promise((resolve) => {
+    const dlg = $('dlg-ask'), input = $('ask-input');
+    $('ask-title').textContent = title;
+    $('ask-label').textContent = label;
+    $('ask-yes').textContent = yes;
+    input.value = value;
+    const end = (v) => { $('ask-form').onsubmit = $('ask-no').onclick = dlg.oncancel = null; dlg.close(); resolve(v); };
+    $('ask-form').onsubmit = (e) => { e.preventDefault(); end(input.value.trim() || null); };
+    $('ask-no').onclick = () => end(null);
+    dlg.oncancel = () => end(null);
+    dlg.showModal();
+    input.select();
+  });
+}
 const STATE = { running: 'Running', starting: 'Starting…', stopping: 'Stopping…', stopped: 'Stopped', crashed: 'Stopped after a problem' };
 const when = (ms) => (ms ? new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : 'never');
 const size = (n) => (n === null || n === undefined ? '' : n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
@@ -81,15 +97,16 @@ function renderHead() {
   pill.className = `pill ${s.state}`;
   const idle = s.state === 'stopped' || s.state === 'crashed';
   $('s-start').classList.toggle('hidden', !idle);
-  $('s-stop').classList.toggle('hidden', s.state !== 'running');
+  $('s-start').disabled = !!s.work;
+  $('s-stop').classList.toggle('hidden', s.state !== 'running' && s.state !== 'starting');
   $('s-restart').classList.toggle('hidden', s.state !== 'running');
   const err = $('s-error');
   err.classList.toggle('hidden', !(s.state === 'crashed' && s.lastError));
   err.textContent = s.lastError ? `The server stopped: ${s.lastError}` : '';
   const p = $('s-progress');
-  const show = S.progress && s.state === 'starting';
-  p.classList.toggle('hidden', !show);
-  if (show) p.textContent = S.progress;
+  const say = s.work || (s.state === 'starting' && S.progress) || null;
+  p.classList.toggle('hidden', !say);
+  if (say) p.textContent = say;
 }
 
 async function select(id) {
@@ -171,7 +188,7 @@ TABS.overview = (s, st) => {
 
   const online = card(`Playing now (${st.online.length} of ${st.settings.maxPlayers})`,
     st.online.length ? st.online.map((p) => h('div', { class: 'row' }, h('span', { class: 'v', text: p.name }), h('span', { class: 'tag', text: p.mode }))) : h('p', { class: 'muted', text: 'Nobody yet.' }));
-  return [ways, h('div', { class: 'grid2' }, invite, online)];
+  return [s.failedModsNote ? h('div', { class: 'banner error', text: s.failedModsNote }) : null, ways, h('div', { class: 'grid2' }, invite, online)];
 };
 
 TABS.players = (s, st) => {
@@ -188,6 +205,10 @@ TABS.players = (s, st) => {
       isHost ? h('span', { class: 'muted small', text: 'The host of the world this came from' }) : h('span', { class: 'acts' },
         h('button', { class: 'btn small', disabled: !!off, text: p.admin ? 'Remove admin' : 'Make admin', onclick: () => run(`${p.admin ? 'unadmin' : 'admin'} ${p.name}`) }),
         p.online ? h('button', { class: 'btn small', disabled: !!off, text: mode === 'creative' ? 'Set survival' : 'Set creative', onclick: () => run(`mode ${p.name} ${mode === 'creative' ? 'survival' : 'creative'}`) }) : null,
+        h('button', { class: 'btn small', disabled: !!off, text: 'Rename', onclick: async () => {
+          const name = await askBox({ title: `Rename ${p.name}`, label: 'New name', value: p.name, yes: 'Rename' });
+          if (name && name !== p.name) run(`rename ${p.name} ${name}`);
+        } }),
         p.online ? h('button', { class: 'btn small', disabled: !!off, text: 'Kick', onclick: () => run(`kick ${p.name}`) }) : null,
         h('button', { class: 'btn small danger', disabled: !!off, text: 'Remove', onclick: async () => {
           if (await confirmBox({ title: `Remove ${p.name}?`, body: 'They can no longer join this server. Their things stay in the world, and a new invite lets them back in.', yes: 'Remove', danger: true })) run(`remove ${p.name}`);
@@ -310,6 +331,7 @@ TABS.mods = async (s, st) => {
   const clientMods = h('label', { class: 'inline' }, h('input', { type: 'checkbox', checked: st.settings.allowClientMods, onchange: (e) => act(() => call('setSettings', s.id, { allowClientMods: e.target.checked }).then(loadStatus)) }),
     'Allow screen-only mods ', h('span', { class: 'muted small', text: '(players may add mods that only change their own screen, like a minimap)' }));
   return [
+    s.failedModsNote ? h('div', { class: 'banner error', text: s.failedModsNote }) : null,
     h('div', { class: `banner ${running ? 'warn' : ''}`, text: running ? 'Changes to mods take effect when the server restarts.' : 'Friends get exactly these mods from their launcher when they join.' }),
     installed, card(null, clientMods), browse,
   ];

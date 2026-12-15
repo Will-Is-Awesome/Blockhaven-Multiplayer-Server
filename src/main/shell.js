@@ -12,7 +12,7 @@ function trayModel(servers) {
   for (const s of servers) {
     const running = s.state === 'running';
     items.push({ label: `${s.name}: ${running ? `running, ${s.online} of ${s.max} online` : STATE_WORDS[s.state] || s.state}`, enabled: false });
-    if (running) items.push({ label: `    Stop ${s.name}`, action: `stop:${s.id}` });
+    if (running || s.state === 'starting') items.push({ label: `    Stop ${s.name}`, action: `stop:${s.id}` });
     else if (s.state === 'stopped' || s.state === 'crashed') items.push({ label: `    Start ${s.name}`, action: `start:${s.id}` });
   }
   if (servers.length) items.push({ type: 'separator' });
@@ -20,9 +20,12 @@ function trayModel(servers) {
   return items;
 }
 
-/** What to ask before quitting with `running` servers going, or null to just quit. */
-function quitQuestion(running) {
-  if (!(running > 0)) return null;
+/**
+ * What to ask before quitting with `running` servers going, or null to just quit. Nothing is asked
+ * while the computer shuts down or the person logs off: a question would hold that up.
+ */
+function quitQuestion(running, { sessionEnding = false } = {}) {
+  if (!(running > 0) || sessionEnding) return null;
   return {
     message: `Stop ${running} server${running === 1 ? '' : 's'} and quit?`,
     detail: 'Everyone playing is told the server closed, and the worlds are saved first.',
@@ -73,4 +76,28 @@ function forkShape(proc) {
   };
 }
 
-module.exports = { APP_NAME, trayModel, quitQuestion, closeAction, autostartEntry, forkShape };
+/** What a notification says about a server that could not start, when no window is there to say it. */
+function problemNotice(servers, { id, message }) {
+  const s = servers.find((x) => x.id === id);
+  return { title: `${s ? s.name : 'A server'} did not start`, body: String(message) };
+}
+
+/**
+ * Restart into a downloaded update. The app counts as quitting only while that is under way: if
+ * the update will not install, or the app is still here after `ms`, closing and quitting work as before.
+ */
+function installing({ install, setQuitting, wait = setTimeout, ms = 30000 }) {
+  setQuitting(true);
+  try { install(); } catch (err) { setQuitting(false); throw err; }
+  const t = wait(() => setQuitting(false), ms);
+  if (t && t.unref) t.unref();
+}
+
+/** One line about the mods a running server could not load ([{ id, name, error }]), or null. */
+function failedModsLine(failed) {
+  if (!failed || !failed.length) return null;
+  const one = failed.length === 1;
+  return `${failed.length} mod${one ? '' : 's'} could not be loaded and ${one ? 'is' : 'are'} not running: ${failed.map((m) => `${m.name || m.id} (${m.error})`).join('; ')}.`;
+}
+
+module.exports = { problemNotice, installing, failedModsLine, APP_NAME, trayModel, quitQuestion, closeAction, autostartEntry, forkShape };

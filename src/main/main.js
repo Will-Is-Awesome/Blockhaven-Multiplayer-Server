@@ -5,7 +5,7 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { app, BrowserWindow, Menu, Tray, Notification, ipcMain, dialog, shell, clipboard, utilityProcess, nativeImage } = require('electron');
+const { app, BrowserWindow, Menu, Tray, Notification, ipcMain, dialog, shell, clipboard, utilityProcess, nativeImage, powerMonitor } = require('electron');
 
 const DEV = process.argv.includes('--dev');
 const HIDDEN = process.argv.includes('--hidden');
@@ -15,7 +15,7 @@ const pkg = require('../../package.json');
 const { ServerManager } = require('../core/manager');
 const { SETTINGS } = require('../core/settings-info');
 const { WORLD_TYPES } = require('../core/store');
-const { APP_NAME, trayModel, quitQuestion, closeAction, autostartEntry, forkShape } = require('./shell');
+const { APP_NAME, trayModel, quitQuestion, closeAction, autostartEntry, forkShape, problemNotice, installing, failedModsLine } = require('./shell');
 
 // One copy of the app looks after the servers; starting it again shows the window of the first.
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
@@ -42,19 +42,35 @@ function writeApp(patch) {
 let win = null;
 let tray = null;
 let quitting = false;
+let sessionEnding = false;
+
+// What the window is told about the servers: the manager's list, with a line about mods that failed.
+const listForWindow = () => manager.list().map((s) => ({ ...s, failedModsNote: failedModsLine(s.failedMods) }));
+const windowShown = () => !!(win && !win.isDestroyed() && win.isVisible());
+
+/** A server could not start and nobody pressed Start in the window: say so where it will be seen. */
+function problem(id, message) {
+  if (windowShown()) return send('problem', { id, message });
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ ...problemNotice(manager.list(), { id, message }), icon: ICON });
+  n.on('click', showWindow);
+  n.show();
+}
 
 function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(`bhs:${channel}`, payload);
 }
 
 function showWindow() {
-  if (win && !win.isDestroyed()) {
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
-    return;
-  }
+  if (!win || win.isDestroyed()) return makeWindow(true);
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+function makeWindow(show) {
   win = new BrowserWindow({
+    show,
     width: 1100, height: 720, minWidth: 940, minHeight: 600,
     backgroundColor: '#14161c', title: APP_NAME, icon: ICON, autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
@@ -78,11 +94,22 @@ function showWindow() {
     } else askToQuit();
   });
   win.on('closed', () => { win = null; });
+  // Windows tells a window, not the app, that the computer is shutting down or the person is
+  // logging off. Nothing is asked then: the servers save and stop in the time Windows gives.
+  win.on('query-session-end', endOfSession);
+  win.on('session-end', endOfSession);
+}
+
+function endOfSession() {
+  if (sessionEnding) return;
+  sessionEnding = true;
+  quitting = true;
+  manager.stopAll().catch(() => {}).finally(() => app.quit());
 }
 
 async function askToQuit() {
   if (quitting) return;
-  const q = quitQuestion(manager.running().length);
+  const q = quitQuestion(manager.running().length, { sessionEnding });
   if (q) {
     const opts = { type: 'question', message: q.message, detail: q.detail, buttons: q.buttons, defaultId: 1, cancelId: 1 };
     const r = await (win && !win.isDestroyed() && win.isVisible() ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts));
@@ -103,7 +130,7 @@ function refreshTray() {
     if (action === 'quit') return askToQuit();
     const [verb, id] = action.split(':');
     const done = verb === 'start' ? manager.start(id) : manager.stop(id, 'The server closed.');
-    done.catch((err) => send('problem', { id, message: err.message }));
+    done.catch((err) => problem(id, err.message));
   };
   tray.setContextMenu(Menu.buildFromTemplate(trayModel(servers).map((i) => (i.type ? { type: i.type } : { label: i.label, enabled: i.enabled !== false, click: i.action ? act(i.action) : undefined }))));
   const on = servers.filter((s) => s.state === 'running');
@@ -168,7 +195,7 @@ handle('info', () => ({
 handle('setStartsWithComputer', (on) => setStartsWithComputer(on));
 handle('setCheckUpdates', (on) => writeApp({ checkUpdates: !!on }).checkUpdates);
 
-handle('list', () => manager.list());
+handle('list', () => listForWindow());
 handle('versions', (opts) => manager.serverVersions(opts).then((l) => ({ versions: l, offline: !!l.offline, error: l.error || null })));
 handle('create', (input) => manager.create(input));
 handle('remove', (id) => manager.remove(id));
@@ -251,12 +278,11 @@ handle('checkAppUpdate', () => selfUpdate?.check());
 handle('downloadAppUpdate', () => selfUpdate?.download());
 handle('installAppUpdate', () => {
   if (manager.running().length) throw new Error('Stop the servers first: restarting the app would stop them.');
-  quitting = true;
-  selfUpdate.install();
+  installing({ install: () => selfUpdate.install(), setQuitting: (v) => { quitting = v; } });
 });
 
 // ---------- What the manager tells the window ----------
-manager.on('changed', () => { send('changed', manager.list()); refreshTray(); });
+manager.on('changed', () => { send('changed', listForWindow()); refreshTray(); });
 manager.on('log', (e) => send('log', e));
 manager.on('status', (e) => send('status', e));
 manager.on('progress', (p) => send('progress', p));
@@ -273,10 +299,15 @@ app.on('window-all-closed', () => {});
 app.whenReady().then(() => {
   makeTray();
   try { makeSelfUpdate(); } catch { selfUpdate = null; }
+  // Started with the computer there is no window to look at. On Windows one is still made, unseen,
+  // because only a window hears that the computer is shutting down.
   if (!HIDDEN) showWindow();
+  else if (process.platform === 'win32') makeWindow(false);
+  // macOS and Linux say it here; logging off must not wait on a question.
+  powerMonitor.on('shutdown', endOfSession);
   // Servers marked "start when the app starts".
   for (const s of manager.list()) {
-    if (s.autoStart) manager.start(s.id).catch((err) => send('problem', { id: s.id, message: err.message }));
+    if (s.autoStart) manager.start(s.id).catch((err) => problem(s.id, err.message));
   }
   setInterval(() => { manager.backupTick().catch(() => {}); }, 5 * 60 * 1000).unref();
   setTimeout(checkAppUpdate, 5000);

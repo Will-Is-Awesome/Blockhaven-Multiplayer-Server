@@ -19,6 +19,7 @@ test('the tray menu lists each server with the one thing to do to it', () => {
     ['Test: stopped', null, false],
     ['    Start Test', 'start:b', true],
     ['Busy: starting…', null, false],
+    ['    Stop Busy', 'stop:c', true],
     ['Broke: stopped after a problem', null, false],
     ['    Start Broke', 'start:d', true],
     ['separator', null, true],
@@ -66,4 +67,46 @@ test('a utility process is given the runner\'s shape; only its error output beco
   assert.deepStrictEqual(sent, [{ type: 'status' }]);
   assert.deepStrictEqual(got, [{ type: 'ready' }, { type: 'printed', text: 'Error: boom' }, { type: 'printed', text: '  at x' }, { type: 'printed', text: 'last words' }, ['exit', 1]]);
   assert.strictEqual(proc.killed, true);
+});
+
+const { problemNotice, installing, failedModsLine } = require('../src/main/shell');
+
+test('nobody is asked when the computer itself is shutting down or the person is logging off', () => {
+  assert.strictEqual(quitQuestion(2, { sessionEnding: true }), null);
+  assert.ok(quitQuestion(2, { sessionEnding: false }));
+});
+
+test('a server that is starting can be stopped from the tray', () => {
+  const m = trayModel([{ id: 'c', name: 'Busy', state: 'starting', online: 0, max: 10 }]);
+  assert.deepStrictEqual(m.filter((i) => i.action && i.action.startsWith('stop')).map((i) => [i.label, i.action]), [['    Stop Busy', 'stop:c']]);
+});
+
+test('a problem with no window to show it in becomes a notice that names the server', () => {
+  const servers = [{ id: 'a', name: 'Saturday Crew' }];
+  assert.deepStrictEqual(problemNotice(servers, { id: 'a', message: 'Port 47474 is in use.' }),
+    { title: 'Saturday Crew did not start', body: 'Port 47474 is in use.' });
+  assert.deepStrictEqual(problemNotice(servers, { id: 'gone', message: 'x' }), { title: 'A server did not start', body: 'x' });
+});
+
+test('an update that does not install leaves the app able to quit and to ask again', () => {
+  const seen = [];
+  let later = null;
+  const wait = (fn, ms) => { later = [fn, ms]; return { unref() {} }; };
+  assert.throws(() => installing({ install: () => { throw new Error('No update is ready to install'); }, setQuitting: (v) => seen.push(v), wait }), /No update is ready/);
+  assert.deepStrictEqual(seen, [true, false]);
+  assert.strictEqual(later, null);
+  seen.length = 0;
+  installing({ install: () => {}, setQuitting: (v) => seen.push(v), wait });
+  assert.deepStrictEqual(seen, [true]);
+  assert.strictEqual(later[1], 30000);
+  later[0]();
+  assert.deepStrictEqual(seen, [true, false]);
+});
+
+test('mods a server could not load are said by name with the reason', () => {
+  assert.strictEqual(failedModsLine([]), null);
+  assert.strictEqual(failedModsLine([{ id: 'brassworks', name: 'Brassworks', error: 'made for mod API 1.4' }]),
+    '1 mod could not be loaded and is not running: Brassworks (made for mod API 1.4).');
+  assert.strictEqual(failedModsLine([{ id: 'a', name: 'A', error: 'x' }, { id: 'b', error: 'y' }]),
+    '2 mods could not be loaded and are not running: A (x); b (y).');
 });

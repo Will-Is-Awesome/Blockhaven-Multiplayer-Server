@@ -78,6 +78,14 @@
     <div class="dlg-buttons"><button class="btn" id="confirm-no">Cancel</button><button class="btn primary" id="confirm-yes">OK</button></div>
   </dialog>
 
+  <dialog id="dlg-ask" class="dlg">
+    <form method="dialog" id="ask-form">
+      <h2 id="ask-title"></h2>
+      <label><span id="ask-label"></span><input id="ask-input" maxlength="24" required></label>
+      <div class="dlg-buttons"><button type="button" class="btn" id="ask-no">Cancel</button><button type="submit" class="btn primary" id="ask-yes">OK</button></div>
+    </form>
+  </dialog>
+
   <dialog id="dlg-app" class="dlg">
     <h2>App settings</h2>
     <label class="check"><input type="checkbox" id="app-autostart"> Start Block Haven Server when this computer starts <span class="muted">(it waits by the clock, with no window)</span></label>
