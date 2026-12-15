@@ -46,19 +46,24 @@ function autostartEntry(exe) {
   return `[Desktop Entry]\nType=Application\nName=${APP_NAME}\nExec="${String(exe).replace(/(["\\`$])/g, '\\$1')}" --hidden\nX-GNOME-Autostart-enabled=true\n`;
 }
 
-/** An Electron utility process as the Runner's { send, on, kill }; what it prints arrives as log messages. */
+/**
+ * An Electron utility process as the Runner's { send, on, kill }. The server says its log lines as
+ * messages, so its ordinary output is not read again; what it prints as errors (a stack trace when
+ * it dies) arrives as { type: 'printed', text } lines, the last one even without a line end.
+ */
 function forkShape(proc) {
   const handlers = { message: [], exit: [] };
   const emit = (ev, v) => { for (const cb of handlers[ev]) cb(v); };
+  let rest = '';
+  const printed = (text) => { if (text.trim()) emit('message', { type: 'printed', text }); };
   proc.on('message', (m) => emit('message', m));
-  proc.on('exit', (code) => emit('exit', code));
-  for (const stream of [proc.stdout, proc.stderr]) {
-    if (!stream) continue;
-    let rest = '';
-    stream.on('data', (chunk) => {
+  proc.on('exit', (code) => { printed(rest); rest = ''; emit('exit', code); });
+  if (proc.stdout) proc.stdout.on('data', () => {}); // drained, so the process never waits on it
+  if (proc.stderr) {
+    proc.stderr.on('data', (chunk) => {
       const lines = (rest + String(chunk)).split(/\r?\n/);
       rest = lines.pop();
-      for (const text of lines) if (text.trim()) emit('message', { type: 'log', text });
+      for (const text of lines) printed(text);
     });
   }
   return {

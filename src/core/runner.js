@@ -60,6 +60,7 @@ class Runner extends EventEmitter {
     }
     this.child = child;
     let failed = null, settle = null, asked = false;
+    let said = null, printed = null; // its last own words, and the first thing it printed as an error
     const started = new Promise((resolve, reject) => { settle = { resolve, reject }; });
     const timer = setTimeout(() => {
       if (!settle) return;
@@ -75,7 +76,7 @@ class Runner extends EventEmitter {
       asked = this.state === 'stopping';
       if (asked) this.setState('stopped');
       else {
-        this.lastError = failed || this.log.at(-1) || 'The server stopped.';
+        this.lastError = failed || (/stopped because of an error/.test(said || '') ? said : printed || said) || 'The server stopped.';
         this.setState('crashed');
       }
       if (settle) { settle.reject(new Error(asked ? 'The server was stopped.' : this.lastError)); settle = null; }
@@ -92,7 +93,8 @@ class Runner extends EventEmitter {
         return;
       }
       switch (m.type) {
-        case 'log': this.addLog(m.text); break;
+        case 'log': said = String(m.text).split(/\r?\n/).filter((l) => l.trim()).pop() || said; this.addLog(m.text); break;
+        case 'printed': printed ??= String(m.text); this.addLog(m.text); break;
         case 'failed': failed = String(m.error || 'The server could not start.'); this.addLog(failed); break;
         case 'ways': this.ways = m.ways || null; this.emit('ways', this.ways); break;
         case 'players': this.emit('players'); break;

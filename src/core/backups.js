@@ -115,7 +115,7 @@ class Backups {
       kept = this.setAside(id, worldDir, 'before-restore');
       fs.renameSync(tmp, worldDir);
     } catch (err) {
-      if (kept && !fs.existsSync(worldDir)) { fs.renameSync(path.join(this.dir(id), kept), worldDir); rm(path.join(this.dir(id), `${kept}.json`)); }
+      if (kept && !fs.existsSync(worldDir)) this.putBack(id, worldDir, kept);
       rm(tmp);
       throw new Error(`That backup could not be restored: ${err.message}`, { cause: err });
     }
@@ -131,6 +131,12 @@ class Backups {
     fs.renameSync(worldDir, path.join(this.dir(id), name));
     this.note(id, name, bytes);
     return name;
+  }
+
+  /** Undo setAside: move that backup back as the world at worldDir. */
+  putBack(id, worldDir, name) {
+    fs.renameSync(path.join(this.dir(id), name), worldDir);
+    rm(path.join(this.dir(id), `${name}.json`));
   }
 
   remove(id, name) {

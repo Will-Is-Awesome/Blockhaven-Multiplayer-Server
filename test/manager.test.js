@@ -79,7 +79,7 @@ test('a game version from before multiplayer is refused in plain words', { skip 
   const m = newManager();
   const id = await m.create({ name: 'Old', version: '2.5.3' });
   await assert.rejects(m.start(id), /Blockhaven 2\.5\.3 cannot run a server\. Pick 2\.6 or newer\./);
-  assert.strictEqual(m.list()[0].state, 'stopped');
+  assert.notStrictEqual(m.list()[0].state, 'starting');
   assert.deepStrictEqual((await m.serverVersions()).map((v) => v.id), ['2.6.0-snapshot.1'], 'only versions that can run a server are offered');
 });
 
@@ -120,4 +120,36 @@ test('servers get their own ports and names; a deleted server goes to the trash'
   assert.ok(fs.existsSync(path.join(home, 'trash', trashed[0], 'world', 'marker.txt')), 'nothing is erased');
   // Another manager on the same folder sees the same servers.
   assert.deepStrictEqual(newManager(home).list().map((s) => s.name), ['Two']);
+});
+
+test('stopping a server that is still getting ready stops it; it does not start anyway', { skip }, async () => {
+  const m = newManager();
+  try {
+    const id = await m.create({ name: 'Changed my mind', type: 'flat' });
+    await m.setSettings(id, await quiet());
+    const started = m.start(id);
+    assert.strictEqual(m.list()[0].state, 'starting');
+    await m.stop(id);
+    await assert.rejects(started, /was stopped/);
+    assert.deepStrictEqual([m.list()[0].state, m.list()[0].lastError], ['stopped', null]);
+    // Quitting the app does the same for every server getting ready.
+    const again = m.start(id);
+    await m.stopAll();
+    await assert.rejects(again, /was stopped/);
+    assert.strictEqual(m.list()[0].state, 'stopped');
+  } finally { await m.stopAll(); }
+});
+
+test('a server that could not even be got ready shows why, until it is started again', { skip }, async () => {
+  const m = newManager();
+  const id = await m.create({ name: 'Old', version: '2.5.3' });
+  await assert.rejects(m.start(id));
+  const [s] = m.list();
+  assert.deepStrictEqual([s.state, s.lastError], ['crashed', 'Blockhaven 2.5.3 cannot run a server. Pick 2.6 or newer.']);
+  assert.strictEqual((await m.status(id)).lastError, s.lastError);
+});
+
+test('game versions are asked for as the launcher code this app carries, not as the app', { skip }, () => {
+  const m = newManager();
+  assert.strictEqual(m.launcher.launcherVersion, require('blockhaven-launcher/package.json').version);
 });

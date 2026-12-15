@@ -61,12 +61,18 @@ class ServerManager extends EventEmitter {
     this.fork = fork;
     this.now = now;
     this.runnerOptions = runnerOptions;
-    this.launcher = new Launcher({ home: this.paths.launcherHome, launcherVersion: appVersion });
+    // Game versions are asked for as the launcher code this app carries (a version's "needs
+    // launcher X" is about that code), not as the app's own version.
+    this.appVersion = appVersion;
+    this.launcher = new Launcher({ home: this.paths.launcherHome, launcherVersion: require('blockhaven-launcher/package.json').version });
     this.launcher.on('progress', (p) => this.emit('progress', p));
     this.store = new ServerStore(this.paths);
     this.runners = new Map(); // id -> Runner
     this.cache = new Map();   // id -> the last status of a running server
     this.busy = new Set();    // servers being started (their version installing)
+    this.cancelled = new Set(); // of those, the ones stopped before their process started
+    this.startErrors = new Map(); // id -> why the last start failed before there was a process
+    this.work = new Map();    // id -> what is being done to a stopped server's files ('Bringing a world in…')
     this.runTool = runTool;
     this.backups = new Backups({ paths: this.paths, now });
     this.ticking = false;
@@ -84,7 +90,26 @@ class ServerManager extends EventEmitter {
   worldDir(id) { return this.paths.worldDir(this.launcher.gameDir(id)); }
   serverFile(id) { return path.join(this.worldDir(id), 'server.json'); }
   runner(id) { return this.runners.get(id) || null; }
-  stateOf(id) { return this.busy.has(id) ? 'starting' : this.runner(id)?.state || 'stopped'; }
+  stateOf(id) {
+    if (this.busy.has(id)) return 'starting';
+    const state = this.runner(id)?.state || 'stopped';
+    return state === 'stopped' && this.startErrors.has(id) ? 'crashed' : state;
+  }
+  lastError(id) { return this.startErrors.get(id) || this.runner(id)?.lastError || null; }
+
+  /** Refuse while something is being done to the server's files. */
+  free(id) {
+    const what = this.work.get(id);
+    if (what) throw new Error(`Wait until this is done: ${what.replace(/…$/, '').toLowerCase()}.`);
+  }
+
+  /** Do `fn` holding the server's files: nothing else that changes them, and no start, runs meanwhile. */
+  async working(id, what, fn) {
+    this.free(id);
+    this.work.set(id, what);
+    this.changed();
+    try { return await fn(); } finally { this.work.delete(id); this.changed(); }
+  }
   isRunning(id) { return ['starting', 'running', 'stopping'].includes(this.stateOf(id)); }
 
   /** A stopped server's settings, from its server.json, with the defaults for what it does not say. */
@@ -105,7 +130,8 @@ class ServerManager extends EventEmitter {
       return {
         id: p.id, name: settings.name || p.name, version: p.version, versionId: this.launcher.versions.resolveId(p.version, manifest),
         state, port: (state === 'running' && r.port) || settings.port, online: state === 'running' && st ? st.online.length : 0,
-        max: settings.maxPlayers, autoStart: entry.autoStart, lastError: r?.lastError || null, mods: st ? st.mods.length : null,
+        max: settings.maxPlayers, autoStart: entry.autoStart, lastError: this.lastError(p.id), mods: st ? st.mods.length : null,
+        work: this.work.get(p.id) || null, failedMods: state === 'running' && st ? st.failedMods || [] : [],
       };
     });
   }
@@ -148,6 +174,7 @@ class ServerManager extends EventEmitter {
   async remove(id) {
     this.profile(id);
     if (this.isRunning(id)) throw new Error('Stop the server first.');
+    this.free(id);
     const stamp = new Date(this.now()).toISOString().replace(/[:.]/g, '-');
     const dest = path.join(this.paths.trash, `${id}-${stamp}`);
     fs.mkdirSync(this.paths.trash, { recursive: true });
@@ -159,6 +186,7 @@ class ServerManager extends EventEmitter {
     this.store.remove(id);
     this.runners.delete(id);
     this.cache.delete(id);
+    this.startErrors.delete(id);
     this.changed();
   }
 
@@ -167,13 +195,20 @@ class ServerManager extends EventEmitter {
   async start(id) {
     const profile = this.profile(id);
     if (this.isRunning(id)) throw new Error('This server is already running.');
+    this.free(id);
+    this.startErrors.delete(id);
+    this.cancelled.delete(id);
+    const stopped = () => { if (this.cancelled.has(id)) throw new Error('The server was stopped.'); };
     this.busy.add(id);
     this.changed();
     let runner = null;
     try {
       const versionId = this.launcher.versions.resolveId(profile.version) || profile.version;
       if (!canServe(versionId)) throw new Error(`Blockhaven ${versionId} cannot run a server. Pick 2.6 or newer.`);
+      await null; // a stop asked for in the same breath is heard
+      stopped();
       const ready = await this.launcher.prepare(id, { matchMods: 'apply' });
+      stopped();
       const entry = serverEntry(ready.versionJson, ready.versionDir);
       if (!entry) throw new Error(`Blockhaven ${ready.versionId} has no server in it. Pick 2.6 or newer.`);
       const world = this.paths.worldDir(ready.gameDir);
@@ -192,6 +227,8 @@ class ServerManager extends EventEmitter {
       await this.refresh(id);
     } catch (err) {
       this.busy.delete(id);
+      // No process to say why: the manager remembers (a stop the person asked for is not a problem).
+      if (!this.cancelled.delete(id) && !this.runner(id)?.lastError) this.startErrors.set(id, err.message);
       this.changed();
       throw err;
     }
@@ -222,6 +259,7 @@ class ServerManager extends EventEmitter {
   }
 
   async stop(id, reason) {
+    if (this.busy.has(id)) { this.cancelled.add(id); return; } // still getting ready: it will not start
     const r = this.runner(id);
     if (r) await r.stop(reason);
   }
@@ -233,6 +271,7 @@ class ServerManager extends EventEmitter {
 
   /** Stop every server (the app is quitting). */
   async stopAll(reason = 'The server closed.') {
+    for (const id of this.busy) this.cancelled.add(id);
     await Promise.all([...this.runners.values()].map((r) => r.stop(reason).catch(() => {})));
   }
 
@@ -256,7 +295,7 @@ class ServerManager extends EventEmitter {
     const log = r ? r.log : [];
     if (r && r.state === 'running') {
       const st = (await this.refresh(id)) || this.cache.get(id);
-      return { running: true, state: 'running', lastError: null, ...st };
+      return { running: true, state: 'running', lastError: null, failedMods: [], ...st };
     }
     const file = readJson(this.serverFile(id)) || {};
     const now = this.now();
@@ -265,7 +304,7 @@ class ServerManager extends EventEmitter {
     const world = readJson(path.join(this.worldDir(id), 'world.json'));
     const fresh = this.store.get(id).newWorld;
     return {
-      running: false, state: this.stateOf(id), lastError: r?.lastError || null, lastLog: log.slice(-8),
+      running: false, state: this.stateOf(id), lastError: this.lastError(id), failedMods: [], lastLog: log.slice(-8),
       name: this.savedSettings(id).name, settings: this.savedSettings(id), online: [],
       players: Object.entries(file.players && typeof file.players === 'object' ? file.players : {}).map(([pid, p]) => ({
         id: pid, name: String(p?.name ?? pid), admin: pid === 'host' || p?.admin === true, first: p?.first ?? null, last: p?.last ?? null, online: false,
@@ -334,6 +373,7 @@ class ServerManager extends EventEmitter {
   async exportWorld(id, to, { player = null } = {}) {
     this.profile(id);
     if (!this.hasWorld(id)) throw new Error('This server has no world yet. Start it once first.');
+    this.free(id);
     const tool = await this.worldTool(id);
     if (this.stateOf(id) === 'running') await this.save(id);
     const args = ['export', '--from', this.worldDir(id), '--to', String(to)];
@@ -351,6 +391,10 @@ class ServerManager extends EventEmitter {
   async importWorld(id, from) {
     this.profile(id);
     if (this.isRunning(id)) throw new Error('Stop the server first.');
+    return this.working(id, 'Bringing a world in…', () => this.bringIn(id, from));
+  }
+
+  async bringIn(id, from) {
     const tool = await this.worldTool(id);
     const world = this.worldDir(id), tmp = `${world}.importing`;
     fs.rmSync(tmp, { recursive: true, force: true });
@@ -366,7 +410,8 @@ class ServerManager extends EventEmitter {
       else fs.rmSync(world, { recursive: true, force: true });
       fs.renameSync(tmp, world);
     } catch (err) {
-      if (kept && !fs.existsSync(world)) this.backups.restore(id, world, kept);
+      // Put the old world back where it was (a rename, as it left).
+      try { if (kept && !fs.existsSync(world)) this.backups.putBack(id, world, kept); } catch { /* it stays in Backups, named -before-import */ }
       fs.rmSync(tmp, { recursive: true, force: true });
       throw new Error(`The world could not be brought in: ${err.message}`, { cause: err });
     }
@@ -382,6 +427,7 @@ class ServerManager extends EventEmitter {
   async backup(id, { reason = null } = {}) {
     this.profile(id);
     if (!this.hasWorld(id)) throw new Error('This server has no world to back up yet. Start it once first.');
+    this.free(id);
     if (this.stateOf(id) === 'running') await this.save(id);
     const b = this.backups.create(id, this.worldDir(id), { reason });
     this.changed();
@@ -391,9 +437,7 @@ class ServerManager extends EventEmitter {
   async restoreBackup(id, name) {
     this.profile(id);
     if (this.isRunning(id)) throw new Error('Stop the server first.');
-    const r = this.backups.restore(id, this.worldDir(id), name);
-    this.changed();
-    return r;
+    return this.working(id, 'Restoring a backup…', async () => this.backups.restore(id, this.worldDir(id), name));
   }
 
   async removeBackup(id, name) {

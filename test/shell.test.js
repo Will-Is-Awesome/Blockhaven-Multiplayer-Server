@@ -47,7 +47,7 @@ test('the Linux autostart entry starts the app hidden, with spaces in its path k
   assert.match(text, /\nExec="\/opt\/Block Haven Server\/blockhaven-server" --hidden\n/);
 });
 
-test('a utility process is given the runner\'s shape, and what it prints becomes log lines', () => {
+test('a utility process is given the runner\'s shape; only its error output becomes lines, whole to the end', () => {
   const proc = new EventEmitter();
   proc.stdout = new EventEmitter(); proc.stderr = new EventEmitter();
   const sent = [];
@@ -59,10 +59,11 @@ test('a utility process is given the runner\'s shape, and what it prints becomes
   child.on('exit', (code) => got.push(['exit', code]));
   child.send({ type: 'status' });
   proc.emit('message', { type: 'ready' });
-  proc.stderr.emit('data', Buffer.from('Error: boom\n  at x\n'));
+  proc.stdout.emit('data', Buffer.from('Den: listening on port 1\n')); // the server also says this as a message: not twice
+  proc.stderr.emit('data', Buffer.from('Error: boom\n  at x\nlast words'));
   proc.emit('exit', 1);
   child.kill();
   assert.deepStrictEqual(sent, [{ type: 'status' }]);
-  assert.deepStrictEqual(got, [{ type: 'ready' }, { type: 'log', text: 'Error: boom' }, { type: 'log', text: '  at x' }, ['exit', 1]]);
+  assert.deepStrictEqual(got, [{ type: 'ready' }, { type: 'printed', text: 'Error: boom' }, { type: 'printed', text: '  at x' }, { type: 'printed', text: 'last words' }, ['exit', 1]]);
   assert.strictEqual(proc.killed, true);
 });

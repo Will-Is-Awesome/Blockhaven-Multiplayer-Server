@@ -104,3 +104,29 @@ test('backups: by hand while running, on the schedule, restored only while stopp
     assert.strictEqual((await m.status(id)).world.seed, 9);
   } finally { await m.stopAll(); }
 });
+
+test('while a world is being brought in, the server cannot be started or deleted', { skip }, async () => {
+  const { m, make } = await setup();
+  try {
+    const a = await make('From', 7), b = await make('Into', 8);
+    await m.start(a);
+    const out = path.join(tmpDir(), 'copy');
+    await m.exportWorld(a, out);
+    await m.stop(a);
+    const bringing = m.importWorld(b, out);
+    assert.strictEqual(m.list().find((s) => s.id === b).work, 'Bringing a world in…');
+    await assert.rejects(m.start(b), /Wait until.*bringing a world in/i);
+    await assert.rejects(m.remove(b), /Wait until/);
+    await assert.rejects(m.importWorld(b, out), /Wait until/);
+    await bringing;
+    assert.strictEqual(m.list().find((s) => s.id === b).work, null);
+    assert.strictEqual(m.list().find((s) => s.id === b).state, 'stopped');
+    await m.start(b);
+    assert.strictEqual((await m.status(b)).world.seed, 7);
+    // And the other way round: nothing is brought in while it is getting ready to start.
+    await m.stop(b);
+    const starting = m.start(b);
+    await assert.rejects(m.importWorld(b, out), /Stop the server first/);
+    await starting;
+  } finally { await m.stopAll(); }
+});

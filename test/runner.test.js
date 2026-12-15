@@ -151,3 +151,27 @@ test('the log keeps its newest lines, and the server\'s news is passed on', asyn
   assert.deepStrictEqual(news, ['players', { list: [1] }]);
   assert.deepStrictEqual(t.r.ways, { list: [1] });
 });
+
+test('the reason a server died is what it said, not the last line of a stack trace it printed', async () => {
+  for (const order of ['said-first', 'printed-first']) {
+    const t = setup();
+    const started = t.r.start({ entry: 'x', args: [] });
+    t.child.say(READY);
+    await started;
+    const said = () => t.child.say({ type: 'log', text: 'The server stopped because of an error: out of memory' });
+    const printed = () => { t.child.say({ type: 'printed', text: 'Error: out of memory' }); t.child.say({ type: 'printed', text: '    at tick (main.mjs:1:1)' }); };
+    if (order === 'said-first') { said(); printed(); } else { printed(); said(); }
+    t.child.emit('exit', 1);
+    assert.strictEqual(t.r.lastError, 'The server stopped because of an error: out of memory', order);
+    assert.ok(t.r.log.includes('    at tick (main.mjs:1:1)'), 'what it printed is still in the log');
+  }
+  // A process that only printed before dying: the first thing it printed, not the last frame.
+  const u = setup();
+  const s = u.r.start({ entry: 'x', args: [] });
+  s.catch(() => {});
+  u.child.say({ type: 'printed', text: 'SyntaxError: bad file' });
+  u.child.say({ type: 'printed', text: '    at load (x.mjs:2:2)' });
+  u.child.emit('exit', 1);
+  await assert.rejects(s);
+  assert.strictEqual(u.r.lastError, 'SyntaxError: bad file');
+});
