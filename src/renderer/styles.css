@@ -60,6 +60,7 @@ h1, h2, h3 { margin: 0; }
 .pill.crashed { background: rgba(229,83,75,.18); color: #ff9a94; }
 .banner { margin: 0 26px 10px; padding: 9px 14px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); }
 .banner.error { border-color: var(--error); background: rgba(229,83,75,.1); }
+.tab-body .banner { margin: 0; }
 .banner.warn { border-color: var(--warn); background: rgba(224,168,58,.1); }
 .tabs { display: flex; gap: 2px; padding: 0 22px; border-bottom: 1px solid var(--line); }
 .tabs button { border: 0; background: transparent; padding: 10px 14px; cursor: pointer; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; }
