@@ -14,6 +14,8 @@ const { createPaths } = require('./paths');
 const { ServerStore, WORLD_TYPES } = require('./store');
 const { Runner } = require('./runner');
 const { DEFAULTS, RESTART_KEYS, checkSettings } = require('./settings-info');
+const { Backups } = require('./backups');
+const { runWorldTool } = require('./worlds');
 
 const FIRST_GAME = '2.6.0-snapshot.1'; // the first game version with a server in it
 const FIRST_PORT = 47474;
@@ -53,7 +55,7 @@ function serverEntry(versionJson, versionDir, file = 'main.mjs', platform = proc
 
 class ServerManager extends EventEmitter {
   /** home: the data folder. fork(entry, args): starts a server process (see runner.js). */
-  constructor({ home, fork, appVersion = '0.0.0', now = () => Date.now(), runnerOptions = {} } = {}) {
+  constructor({ home, fork, appVersion = '0.0.0', now = () => Date.now(), runnerOptions = {}, runTool = runWorldTool } = {}) {
     super();
     this.paths = createPaths(home);
     this.fork = fork;
@@ -65,6 +67,9 @@ class ServerManager extends EventEmitter {
     this.runners = new Map(); // id -> Runner
     this.cache = new Map();   // id -> the last status of a running server
     this.busy = new Set();    // servers being started (their version installing)
+    this.runTool = runTool;
+    this.backups = new Backups({ paths: this.paths, now });
+    this.ticking = false;
   }
 
   // ---------- The list ----------
@@ -310,6 +315,118 @@ class ServerManager extends EventEmitter {
     return a.text;
   }
   async save(id) { return (await this.ask(id, { type: 'save' }, 30000)).at; }
+
+  // ---------- Worlds in and out ----------
+  hasWorld(id) { return fs.existsSync(path.join(this.worldDir(id), 'world.json')); }
+
+  /** The world tool of the server's game version (installed first if need be). */
+  async worldTool(id) {
+    const ready = await this.launcher.prepare(id, { matchMods: 'apply' });
+    const entry = serverEntry(ready.versionJson, ready.versionDir, 'worldtool.mjs');
+    if (!entry) throw new Error(`Blockhaven ${ready.versionId} cannot bring worlds in or out. Pick 2.6 or newer.`);
+    return entry;
+  }
+
+  /**
+   * Take the server's world out as a single-player world in the new or empty folder `to`.
+   * player: whose things the single-player player gets (a name; default the host's). Running: saved first.
+   */
+  async exportWorld(id, to, { player = null } = {}) {
+    this.profile(id);
+    if (!this.hasWorld(id)) throw new Error('This server has no world yet. Start it once first.');
+    const tool = await this.worldTool(id);
+    if (this.stateOf(id) === 'running') await this.save(id);
+    const args = ['export', '--from', this.worldDir(id), '--to', String(to)];
+    if (player) args.push('--player', String(player));
+    const r = await this.runTool(tool, args);
+    if (!r.ok) throw new Error(r.error || 'The world could not be taken out.');
+    return r;
+  }
+
+  /**
+   * Make the world at `from` (a world folder, or a 2.5 world file) this stopped server's world.
+   * The world it had becomes a -before-import backup; its settings, key and who may join stay.
+   * Returns the tool's answer with kept (that backup's name, or null) and fromOldFile.
+   */
+  async importWorld(id, from) {
+    this.profile(id);
+    if (this.isRunning(id)) throw new Error('Stop the server first.');
+    const tool = await this.worldTool(id);
+    const world = this.worldDir(id), tmp = `${world}.importing`;
+    fs.rmSync(tmp, { recursive: true, force: true });
+    const r = await this.runTool(tool, ['import', '--from', String(from), '--to', tmp]);
+    if (!r.ok) {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      throw new Error(r.error || 'The world could not be brought in.');
+    }
+    let kept = null;
+    try {
+      if (fs.existsSync(this.serverFile(id))) fs.copyFileSync(this.serverFile(id), path.join(tmp, 'server.json'));
+      if (this.hasWorld(id)) kept = this.backups.setAside(id, world, 'before-import');
+      else fs.rmSync(world, { recursive: true, force: true });
+      fs.renameSync(tmp, world);
+    } catch (err) {
+      if (kept && !fs.existsSync(world)) this.backups.restore(id, world, kept);
+      fs.rmSync(tmp, { recursive: true, force: true });
+      throw new Error(`The world could not be brought in: ${err.message}`, { cause: err });
+    }
+    this.store.set(id, { newWorld: null });
+    this.changed();
+    return { ...r, kept };
+  }
+
+  // ---------- Backups ----------
+  backupList(id) { this.profile(id); return this.backups.list(id); }
+
+  /** Copy the server's world now (running: saved first). */
+  async backup(id, { reason = null } = {}) {
+    this.profile(id);
+    if (!this.hasWorld(id)) throw new Error('This server has no world to back up yet. Start it once first.');
+    if (this.stateOf(id) === 'running') await this.save(id);
+    const b = this.backups.create(id, this.worldDir(id), { reason });
+    this.changed();
+    return b;
+  }
+
+  async restoreBackup(id, name) {
+    this.profile(id);
+    if (this.isRunning(id)) throw new Error('Stop the server first.');
+    const r = this.backups.restore(id, this.worldDir(id), name);
+    this.changed();
+    return r;
+  }
+
+  async removeBackup(id, name) {
+    this.profile(id);
+    this.backups.remove(id, name);
+    this.changed();
+  }
+
+  /**
+   * The schedule (the app calls this every few minutes): each running server whose newest backup
+   * is older than its "every N hours" gets one, and what its "keep" no longer covers is deleted.
+   * Returns the backups made: [{ id, name }].
+   */
+  async backupTick() {
+    if (this.ticking) return [];
+    this.ticking = true;
+    const made = [];
+    try {
+      for (const p of this.profiles()) {
+        const { everyHours, keep } = this.store.get(p.id).backup;
+        if (this.stateOf(p.id) !== 'running' || !this.backups.due(p.id, everyHours)) continue;
+        try {
+          const b = await this.backup(p.id, { reason: 'auto' });
+          this.backups.prune(p.id, keep);
+          made.push({ id: p.id, name: b.name });
+          this.emit('log', { id: p.id, line: `Backup made: ${b.name}` });
+        } catch (err) {
+          this.emit('log', { id: p.id, line: `The backup failed: ${err.message}` });
+        }
+      }
+    } finally { this.ticking = false; }
+    return made;
+  }
 
   // ---------- What the app keeps about a server ----------
   options(id) { this.profile(id); return this.store.get(id); }
