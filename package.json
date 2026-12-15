@@ -1,0 +1,48 @@
+{
+  "name": "blockhaven-server",
+  "productName": "Block Haven Server",
+  "version": "0.1.0",
+  "description": "Run Block Haven servers for your friends: pick a game version and mods, start, invite, and look after the world.",
+  "main": "src/main/main.js",
+  "private": true,
+  "homepage": "https://github.com/Will-Is-Awesome/Blockhaven-Multiplayer-Server",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "dist": "electron-builder"
+  },
+  "dependencies": {
+    "blockhaven-launcher": "github:Will-Is-Awesome/Minecraft-2-Launcher#ecec4adad06f0557ceb96d847073ddbcf526b896",
+    "electron-updater": "^6.8.11",
+    "semver": "^7.6.3"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.blockhaven.server",
+    "productName": "Block Haven Server",
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "publish": {
+      "provider": "github",
+      "owner": "Will-Is-Awesome",
+      "repo": "Blockhaven-Multiplayer-Server"
+    },
+    "win": { "target": "nsis" },
+    "mac": { "target": "dmg", "category": "public.app-category.games" },
+    "linux": { "target": ["AppImage", "deb"], "category": "Game", "maintainer": "Block Haven" },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "runAfterFinish": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Block Haven Server"
+    }
+  }
+}
