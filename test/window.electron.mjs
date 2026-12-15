@@ -55,7 +55,7 @@ try {
   // Quiet for a test machine: its own port, no router, no wifi announcements.
   await tab('settings');
   const port = await freePort();
-  const setNumber = async (label, value) => { const el = page.locator('.set', { hasText: label }).locator('input'); await el.fill(String(value)); await el.dispatchEvent('change'); await page.waitForTimeout(300); };
+  const setNumber = async (label, value) => { const el = page.locator('.set', { hasText: new RegExp(`^${label}`) }).locator('input'); await el.fill(String(value)); await el.dispatchEvent('change'); await page.waitForTimeout(300); };
   await setNumber('Port', port);
   for (const label of ['Open the port on the router automatically', 'Show on the home wifi']) { await page.locator('.set', { hasText: label }).locator('input').uncheck(); await page.waitForTimeout(300); }
   await shot('04-settings-stopped');
@@ -80,7 +80,7 @@ try {
   await setNumber('Max players', 4);
   await page.waitForFunction(() => /of 4 online/.test(document.querySelector('#s-sub')?.textContent || ''));
   check('max players changes on the running server', true, await page.textContent('#s-sub'));
-  check('settings that wait for a restart say so while it runs', await page.locator('.set', { hasText: 'Port' }).locator('.tag.warn').count() === 1);
+  check('settings that wait for a restart say so while it runs', await page.locator('.set', { hasText: /^Port/ }).locator('.tag.warn').count() === 1);
   await shot('08-settings-running');
 
   await tab('console');

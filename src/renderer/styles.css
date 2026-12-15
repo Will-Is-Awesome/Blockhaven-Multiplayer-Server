@@ -81,6 +81,8 @@ h1, h2, h3 { margin: 0; }
 .tag.on { background: rgba(76,175,80,.18); color: #8be08f; }
 .tag.warn { background: rgba(224,168,58,.18); color: var(--warn); }
 .inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.card > .inline { margin: 8px 0; }
+.inline input[type=number] { width: 72px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 input[type=text], input[type=number], input:not([type]), select, textarea { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; }
 input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); border-color: var(--accent); }

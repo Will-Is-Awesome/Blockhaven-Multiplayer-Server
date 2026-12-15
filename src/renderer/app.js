@@ -256,10 +256,9 @@ TABS.world = async (s, st) => {
       } }))));
   const bk = card('Backups',
     h('div', { class: 'inline' }, 'Make one every', every, 'hours while it runs (0 for never), and keep the newest', keep, 'automatic ones.'),
-    h('div', { class: 'inline', style: null }, h('button', { class: 'btn', disabled: w.made === false, text: 'Back up now', onclick: async () => { await act(() => call('backup', s.id), 'Backup made.'); again(); } }),
+    h('div', { class: 'inline' }, h('button', { class: 'btn', disabled: w.made === false, text: 'Back up now', onclick: async () => { await act(() => call('backup', s.id), 'Backup made.'); again(); } }),
       h('button', { class: 'btn', text: 'Open the backups folder', onclick: () => act(() => call('openFolder', 'backups', s.id)) })),
     list.length ? list : h('p', { class: 'muted', text: 'No backups yet.' }));
-  bk.children[2].classList.add('pad');
   return [facts, moving, bk];
 };
 
@@ -274,7 +273,7 @@ TABS.mods = async (s, st) => {
     h('span', { class: 'v' }, h('b', { text: mod.manifest?.name || mod.file }), ' ', h('span', { class: 'muted small', text: mod.manifest?.version || '' }), ' ',
       mod.manifest && packIds.has(mod.manifest.id) ? h('span', { class: 'tag', text: m.modpack.name }) : null, ' ',
       mod.enabled ? null : h('span', { class: 'tag warn', text: 'turned off' }),
-      mod.errors?.length ? h('div', { class: 'small', style: null, text: mod.errors.join(' ') }) : null),
+      mod.errors?.length ? h('div', { class: 'small muted', text: mod.errors.join(' ') }) : null),
     h('span', { class: 'acts' },
       h('button', { class: 'btn small', text: mod.enabled ? 'Turn off' : 'Turn on', onclick: () => act(() => call('setModEnabled', s.id, mod.file, !mod.enabled)).then(again) }),
       h('button', { class: 'btn small danger', text: 'Remove', onclick: () => act(() => call('removeMod', s.id, mod.file, mod.enabled)).then(again) }))));
