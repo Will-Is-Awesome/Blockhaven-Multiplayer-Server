@@ -1,5 +1,6 @@
 // Drives the real app (run by hand; `npm test` does not run it):
 //   xvfb-run -a node test/window.electron.mjs [folder for screenshots]
+// BHS_APP=<a packaged build's program> and BHS_MANIFEST=<version_manifest.json> drive a packaged build.
 // Needs a game checkout (2.6) beside this repository, Playwright, and an Electron binary
 // (ELECTRON=<path>; default this repository's, else the game checkout's).
 import fs from 'node:fs';
@@ -19,14 +20,16 @@ const shots = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'bh-serve
 fs.mkdirSync(shots, { recursive: true });
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'bh-server-home-'));
 // The app reads game versions through the launcher's settings: point them at the packed checkout.
-new Launcher({ home: path.join(home, 'game') }).settings.update({ manifestUrl: gameRepo(), contentSources: [] });
+// BHS_MANIFEST: another version list (e.g. one holding a packaged game) in place of the checkout.
+new Launcher({ home: path.join(home, 'game') }).settings.update({ manifestUrl: process.env.BHS_MANIFEST || gameRepo(), contentSources: [], showSnapshots: true });
 
 const candidates = [process.env.ELECTRON, path.join(root, 'node_modules/electron/dist/electron'), path.join(GAME, 'node_modules/electron/dist/electron')].filter(Boolean);
 const executablePath = candidates.find((p) => fs.existsSync(p));
 let passed = 0, failed = 0;
 const check = (name, ok, extra = '') => { console.log(`  ${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? `  (${extra})` : ''}`); ok ? passed++ : failed++; };
 
-const app = await _electron.launch({ executablePath, args: [root, '--no-sandbox'], env: { ...process.env, BLOCKHAVEN_SERVER_HOME: home, XDG_CONFIG_HOME: path.join(home, 'config') } });
+// BHS_APP: a packaged build's program to drive in place of this checkout.
+const app = await _electron.launch({ executablePath: process.env.BHS_APP || executablePath, args: process.env.BHS_APP ? ['--no-sandbox'] : [root, '--no-sandbox'], env: { ...process.env, BLOCKHAVEN_SERVER_HOME: home, XDG_CONFIG_HOME: path.join(home, 'config') } });
 const errors = [];
 try {
   const page = await app.firstWindow();
