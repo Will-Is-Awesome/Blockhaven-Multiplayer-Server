@@ -33,16 +33,32 @@
       "owner": "Will-Is-Awesome",
       "repo": "Blockhaven-Multiplayer-Server"
     },
-    "win": { "target": "nsis" },
-    "mac": { "target": "dmg", "category": "public.app-category.games" },
-    "linux": { "target": ["AppImage", "deb"], "category": "Game", "maintainer": "Block Haven" },
+    "win": {
+      "target": "nsis"
+    },
+    "mac": {
+      "target": "dmg",
+      "category": "public.app-category.games"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Game",
+      "maintainer": "Block Haven"
+    },
     "nsis": {
       "oneClick": true,
       "perMachine": false,
       "runAfterFinish": true,
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
-      "shortcutName": "Block Haven Server"
-    }
+      "shortcutName": "Block Haven Server",
+      "uninstallDisplayName": "Block Haven Server",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Block-Haven-Server-Setup-${version}.${ext}"
+    },
+    "artifactName": "Block-Haven-Server-${version}-${os}-${arch}.${ext}"
   }
 }
