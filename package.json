@@ -1,7 +1,7 @@
 {
   "name": "blockhaven-server",
   "productName": "Block Haven Server",
-  "version": "0.1.0",
+  "version": "0.1.0-snapshot.1",
   "description": "Run Block Haven servers for your friends: pick a game version and mods, start, invite, and look after the world.",
   "main": "src/main/main.js",
   "private": true,
