@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:;">
+  <title>Block Haven Server</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <nav class="sidebar">
+      <div class="brand">
+        <img class="brand-mark" src="../assets/icon.png" alt="">
+        <div>
+          <div class="brand-name">Block Haven</div>
+          <div class="brand-sub">Server</div>
+        </div>
+      </div>
+      <div class="side-label">Your servers</div>
+      <div id="server-list" class="server-list"></div>
+      <button class="btn ghost wide" id="new-server">+ New server</button>
+      <div class="grow"></div>
+      <div id="update-box" class="update-box hidden"></div>
+      <button class="nav-item" id="open-app-settings">⚙ App settings</button>
+    </nav>
+
+    <main class="content">
+      <section id="empty" class="empty hidden">
+        <img src="../assets/icon.png" alt="" width="96" height="96">
+        <h1>Run a world for your friends</h1>
+        <p class="muted">A server keeps a world going on this computer. You pick the game version and mods, invite friends, and they join from their launcher.</p>
+        <button class="btn primary big" id="first-server">Make your first server</button>
+      </section>
+
+      <section id="server" class="server hidden">
+        <header class="server-head">
+          <div class="grow min0">
+            <h1 id="s-name"></h1>
+            <div class="muted" id="s-sub"></div>
+          </div>
+          <span class="pill" id="s-state"></span>
+          <button class="btn primary" id="s-start">Start</button>
+          <button class="btn" id="s-restart">Restart</button>
+          <button class="btn danger" id="s-stop">Stop</button>
+        </header>
+        <div class="banner error hidden" id="s-error"></div>
+        <div class="banner hidden" id="s-progress"></div>
+        <div class="tabs" id="tabs">
+          <button data-tab="overview">Overview</button>
+          <button data-tab="players">Players</button>
+          <button data-tab="world">World</button>
+          <button data-tab="mods">Mods</button>
+          <button data-tab="settings">Settings</button>
+          <button data-tab="console">Console</button>
+        </div>
+        <div class="tab-body" id="tab-body"></div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="dlg-new" class="dlg">
+    <form method="dialog" id="new-form">
+      <h2>New server</h2>
+      <label>Name<input id="new-name" maxlength="40" placeholder="Saturday Crew" required></label>
+      <label>Game version<select id="new-version"></select></label>
+      <div class="muted small" id="new-version-note"></div>
+      <label>World type<select id="new-type"></select></label>
+      <label>Seed <span class="muted">(leave empty for a random world)</span><input id="new-seed" inputmode="numeric" placeholder="Random"></label>
+      <p class="muted small">Nothing is downloaded until you start the server. You can bring in a single-player world afterwards, on the World tab.</p>
+      <div class="dlg-error hidden" id="new-error"></div>
+      <div class="dlg-buttons"><button type="button" class="btn" id="new-cancel">Cancel</button><button type="submit" class="btn primary" id="new-ok">Make server</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-confirm" class="dlg">
+    <h2 id="confirm-title"></h2>
+    <div id="confirm-body" class="confirm-body"></div>
+    <div class="dlg-buttons"><button class="btn" id="confirm-no">Cancel</button><button class="btn primary" id="confirm-yes">OK</button></div>
+  </dialog>
+
+  <dialog id="dlg-ask" class="dlg">
+    <form method="dialog" id="ask-form">
+      <h2 id="ask-title"></h2>
+      <label><span id="ask-label"></span><input id="ask-input" maxlength="24" required></label>
+      <div class="dlg-buttons"><button type="button" class="btn" id="ask-no">Cancel</button><button type="submit" class="btn primary" id="ask-yes">OK</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-app" class="dlg">
+    <h2>App settings</h2>
+    <label class="check"><input type="checkbox" id="app-autostart"> Start Block Haven Server when this computer starts <span class="muted">(it waits by the clock, with no window)</span></label>
+    <label class="check"><input type="checkbox" id="app-updates"> Check for new versions of this app</label>
+    <p class="muted small" id="app-version"></p>
+    <div class="dlg-buttons"><button class="btn" id="app-folder">Open the data folder</button><button class="btn" id="app-check">Check for updates now</button><button class="btn danger" id="app-quit">Quit</button><span class="grow"></span><button class="btn primary" id="app-close">Done</button></div>
+  </dialog>
+
+  <div id="toasts" class="toasts"></div>
+  <script src="app.js"></script>
+</body>
+</html>
