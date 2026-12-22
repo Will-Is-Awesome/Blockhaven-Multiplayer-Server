@@ -52,7 +52,7 @@ node tools/icons.mjs                             # redraw every icon file (needs
 
 Merging a change to `version` in `package.json` into `main` releases the app: the Release workflow
 builds Windows, macOS and Linux and creates release `v<version>`. Installed copies update
-themselves from it. The first merge to `main` releases 0.1.0. Don't bump the version unless asked.
+themselves from it. Don't bump the version unless asked.
 
 ## The whole project
 
